@@ -1,3 +1,4 @@
+
 from datetime import datetime
 import hashlib
 import re
@@ -54,7 +55,7 @@ def auto_upgrade():
                 state["updates"] += 1
 
 
-threading.Thread(target=auto_upgrade, daemon=True).start()
+# Disabled: timed counters are not actual software upgrades.
 
 
 def build_agent_snapshot():
