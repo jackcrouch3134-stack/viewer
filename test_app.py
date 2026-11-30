@@ -39,3 +39,17 @@ def test_dashboard_state_includes_agent_payloads():
     assert payload["backend"]["status"] == "ONLINE"
     assert payload["frontend"]["status"] == "ONLINE"
     assert payload["ui"]["status"] == "ONLINE"
+
+
+def test_agents_share_one_activity_log():
+    client = app.test_client()
+    client.post("/api/reset", json={})
+    analysis = client.post("/api/analyze", json={"code": "def receive_x(p):\n    return p"}).get_json()["analysis"]
+    assert analysis["intent"] == "receiver" and analysis["layer"] == "thermosphere"
+    client.post("/api/compile", json={"code": "def receive_x(p):\n    return p"})
+    client.post("/api/control", json={"control": "zoom", "value": 2})
+    state = client.get("/api/state").get_json()
+    assert state["backend"]["compilations"] == 1
+    assert state["frontend"]["zoom"] == 2 and state["frontend"]["layer"] == "thermosphere"
+    assert state["ui"]["gesture_history"] >= 2
+    assert {a["source"] for a in state["activity"]} == {"Backend AI", "Frontend AI", "UI Agent"} or len(state["activity"]) >= 3

@@ -1,61 +1,25 @@
 
 from datetime import datetime
-import hashlib
-import re
 import threading
+import os
 import time
+import earth
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from agent_coordinator import AgentCoordinator
 from backend_ai import backend_ai
 from frontend_ai import frontend_ai
 from ui_agent import ui_agent
+import story
+import gaia
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 app = Flask(__name__, static_folder=str(STATIC_DIR))
 
-state = {"compilations": 0, "updates": 0, "version": "1.0.0", "modules": {}}
 lock = threading.Lock()
 coordinator = AgentCoordinator(backend_ai, frontend_ai, ui_agent)
-
-
-def intent_of(code):
-    low = code.lower()
-    for word, name in (("receive", "receiver"), ("transmit", "transmitter"),
-                        ("analyze", "analyzer"), ("process", "processor")):
-        if word in low:
-            return name
-    return "unknown"
-
-
-def compile_code(code):
-    module_id = hashlib.sha256(code.encode()).hexdigest()[:16]
-    entry_points = re.findall(r"def\s+(\w+)\s*\(", code)
-    with lock:
-        state["compilations"] += 1
-        state["modules"][module_id] = {
-            "module_id": module_id,
-            "version": state["version"],
-            "timestamp": datetime.utcnow().isoformat() + "Z",
-            "code_intent": intent_of(code),
-            "optimizations": len(entry_points),
-        }
-    return state["modules"][module_id]
-
-
-def auto_upgrade():
-    while True:
-        time.sleep(30)
-        with lock:
-            if state["modules"]:
-                major, minor, patch = state["version"].split(".")
-                state["version"] = f"{major}.{minor}.{int(patch) + 1}"
-                state["updates"] += 1
-
-
-# Disabled: timed counters are not actual software upgrades.
 
 
 def build_agent_snapshot():
@@ -72,18 +36,33 @@ def build_agent_snapshot():
 
 def build_deprecated_state_payload():
     snapshot = build_agent_snapshot()
-    with lock:
-        compiled_modules = len(state["modules"])
-        payload = {
-            "system_state": {"status": "online", "autonomous_mode": True},
-            "compiled_modules": compiled_modules,
-            "antenna_version": state["version"],
-            "total_compilations": state["compilations"],
-            "total_updates": state["updates"],
-            "last_activity": datetime.utcnow().isoformat() + "Z",
-        }
+    backend = snapshot["backend"]
+    payload = {
+        "system_state": {"status": "online", "autonomous_mode": True},
+        "compiled_modules": backend["modules_count"],
+        "antenna_version": backend["version"],
+        "total_compilations": backend["compilations"],
+        "total_updates": backend["updates"],
+        "last_activity": datetime.utcnow().isoformat() + "Z",
+        "activity": list(coordinator.activity),
+    }
     payload.update(snapshot)
     return payload
+
+
+# Origins (e.g. the Framer site) allowed to call the API from a browser.
+CORS_ORIGINS = {o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+
+
+@app.after_request
+def add_cors(response):
+    origin = request.headers.get("Origin")
+    if origin in CORS_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return response
 
 
 @app.route("/")
@@ -117,12 +96,11 @@ def api_compile():
     data = request.get_json(silent=True) or {}
     code = data.get("code", "")
     result = coordinator.route_compile_request(code)
-    legacy = compile_code(code)
     return jsonify({
         "status": "compiled",
-        "module_id": legacy["module_id"],
-        "version": legacy["version"],
-        "optimizations": legacy["optimizations"],
+        "module_id": result["module_id"],
+        "version": result["version"],
+        "optimizations": result["optimizations"],
         "reorganizations": 0,
         "result": result,
         "backend": backend_ai.get_state(),
@@ -130,10 +108,93 @@ def api_compile():
     })
 
 
+@app.route("/api/live")
+def api_live():
+    return jsonify(coordinator.get_live())
+
+
+@app.route("/api/story")
+def api_story():
+    return jsonify(story.story())
+
+
+@app.route("/api/gaia", methods=["POST"])
+def api_gaia():
+    ctx = request.get_json(silent=True) or {}
+    out = gaia.speak(ctx)
+    if out["line"]:
+        coordinator.log("Earth", out["line"][:80])
+    return jsonify(out)
+
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", ""))[:500]
+    rider = data.get("rider")
+    if not (isinstance(rider, dict) and isinstance(rider.get("lat"), (int, float)) and isinstance(rider.get("lon"), (int, float))):
+        rider = None
+    out = coordinator.route_chat(message, rider)
+    return jsonify(out)
+
+
+@app.route("/api/satellite.jpg")
+def api_satellite():
+    img = earth.satellite_image()
+    if "bytes" not in img:
+        abort(503)
+    return Response(img["bytes"], mimetype="image/jpeg",
+                    headers={"X-Image-Date": img["date"], "Cache-Control": "public, max-age=3600"})
+
+
+@app.route("/api/sources")
+def api_sources():
+    def status(key):
+        s = earth.STATUS.get(key)
+        return {"ok": s["ok"], "age_s": round(time.time() - s["at"]), "detail": s["detail"]} if s else {"ok": None}
+    sat = earth._cache.get("satellite", {}).get("v", {})
+    return jsonify({"sources": [
+        {"name": "Planet imagery", "from": "NASA GIBS, MODIS Terra true colour", "what": "Real satellite mosaic of the whole Earth, one day old at best" + (f" (showing {sat['date']})" if sat.get("date") else ""), "status": status("satellite")},
+        {"name": "Space station", "from": "wheretheiss.at", "what": "Live position, altitude and speed of the ISS (refreshed every few seconds)", "status": status("iss")},
+        {"name": "Earthquakes", "from": "USGS", "what": "Every quake of magnitude 2.5+ in the last 24 hours (refreshed every 2 minutes)", "status": status("quakes")},
+        {"name": "Wildlife", "from": "GBIF", "what": "Georeferenced sightings from the last two years, a sample of up to 30 per species. Where people saw animals, not live tracking", "status": status("sightings")},
+        {"name": "Air column", "from": "Open-Meteo weather model", "what": "Modelled temperature at pressure levels up to about 24 km and 2 m air temperature. Model output, not an instrument reading", "status": status("atm")},
+        {"name": "Upper atmosphere", "from": "Textbook reference values", "what": "Mesosphere, thermosphere and exosphere ranges are typical values, not live data. No open feed reaches there", "status": {"ok": None}},
+    ]})
+
+
+@app.route("/api/atmosphere")
+def api_atmosphere():
+    try:
+        lat, lon = float(request.args["lat"]), float(request.args["lon"])
+    except (KeyError, ValueError):
+        return jsonify(error="lat and lon are required numbers"), 400
+    return jsonify(coordinator.get_atmosphere(lat, lon))
+
+
+@app.route("/api/analyze", methods=["POST"])
+def api_analyze():
+    code = (request.get_json(silent=True) or {}).get("code", "")
+    return jsonify({"status": "ok", "analysis": coordinator.route_analyze(code)})
+
+
+@app.route("/api/interpret", methods=["POST"])
+def api_interpret():
+    layer = (request.get_json(silent=True) or {}).get("layer")
+    result = coordinator.route_interpret(layer)
+    if not result:
+        return jsonify(error="Unknown layer"), 400
+    return jsonify({"status": "ok", "interpretation": result})
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    return jsonify({"status": "ok", "result": coordinator.route_reset()})
+
+
 @app.route("/api/compiler/modules")
 def api_modules():
-    with lock:
-        return jsonify(modules=list(state["modules"].values()))
+    return jsonify(modules=list(backend_ai.modules))
 
 
 @app.route("/api/gesture", methods=["POST"])
