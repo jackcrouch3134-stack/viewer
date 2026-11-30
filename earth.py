@@ -4,15 +4,19 @@ Sources (no API keys):
   ISS position      api.wheretheiss.at
   Earthquakes       USGS earthquake.usgs.gov GeoJSON feeds
   Wildlife sightings GBIF api.gbif.org occurrence search
-  Atmosphere        Open-Meteo pressure-level forecast
+  Atmosphere        Open-Meteo pressure-level forecast (MET Norway as 2 m temperature fallback)
+  Imagery           NASA GIBS MODIS Terra true colour, gaps filled from older days and NASA Blue Marble
 Results are cached briefly so the dashboard never hammers an upstream.
 """
 import json
+import os
 import re
 import threading
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 
 UA = {"User-Agent": "earth-aware-viewer/2.0 (+https://github.com/jackcrouch3134-stack/viewer)"}
 
@@ -130,42 +134,106 @@ def sightings():
     return cached("sightings", 1800, fetch)
 
 
+_OM_DOWN_UNTIL = [0.0]   # Open-Meteo throttles shared cloud IPs; after a failure use the fallback for a minute
+
+
+def _open_meteo(lat, lon):
+    vars_ = ",".join(f"temperature_{p}hPa,geopotential_height_{p}hPa" for p in LEVELS)
+    q = urllib.parse.urlencode({"latitude": lat, "longitude": lon, "hourly": vars_,
+                                "current": "temperature_2m", "forecast_hours": 1, "timezone": "UTC"})
+    d = _get_json(f"https://api.open-meteo.com/v1/forecast?{q}", timeout=5)
+    h, ground_m = d["hourly"], d.get("elevation", 0) or 0
+    profile = []
+    for p in LEVELS:
+        t, z = h.get(f"temperature_{p}hPa", [None])[0], h.get(f"geopotential_height_{p}hPa", [None])[0]
+        if t is not None and z is not None and z > ground_m + 50:
+            profile.append({"hpa": p, "temp_c": t, "height_km": round(z / 1000, 1)})
+    cur = d.get("current", {})
+    return {"lat": lat, "lon": lon, "time": cur.get("time", h["time"][0]), "ground_m": round(ground_m),
+            "temp_2m": cur.get("temperature_2m"), "profile": profile, "source": "Open-Meteo weather model"}
+
+
+def _met_no(lat, lon):
+    """MET Norway Locationforecast: 2 m air temperature only, no pressure levels. Free, no key."""
+    d = _get_json(f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}", timeout=10)
+    ts = d["properties"]["timeseries"]
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    cur = next((t for t in reversed(ts) if t["time"] <= now_iso), ts[0])
+    coords = d["geometry"]["coordinates"]
+    return {"lat": lat, "lon": lon, "time": cur["time"][:16], "ground_m": round(coords[2]) if len(coords) > 2 else 0,
+            "temp_2m": cur["data"]["instant"]["details"]["air_temperature"], "profile": [],
+            "source": "MET Norway weather model"}
+
+
 def atmosphere(lat, lon):
-    """Modelled air column (Open-Meteo, a weather model) plus current 2 m temperature.
-    Pressure levels that sit below the local ground are dropped, because the model extrapolates them."""
+    """Modelled air column plus current 2 m temperature. Open-Meteo first (pressure levels up to about 24 km;
+    levels below the local ground are dropped); MET Norway (2 m temperature only) when Open-Meteo fails."""
     lat, lon = round(float(lat), 2), round(float(lon), 2)
 
     def fetch():
-        vars_ = ",".join(f"temperature_{p}hPa,geopotential_height_{p}hPa" for p in LEVELS)
-        q = urllib.parse.urlencode({"latitude": lat, "longitude": lon, "hourly": vars_,
-                                    "current": "temperature_2m", "forecast_hours": 1, "timezone": "UTC"})
-        d = _get_json(f"https://api.open-meteo.com/v1/forecast?{q}")
-        h, ground_m = d["hourly"], d.get("elevation", 0) or 0
-        profile = []
-        for p in LEVELS:
-            t, z = h.get(f"temperature_{p}hPa", [None])[0], h.get(f"geopotential_height_{p}hPa", [None])[0]
-            if t is not None and z is not None and z > ground_m + 50:
-                profile.append({"hpa": p, "temp_c": t, "height_km": round(z / 1000, 1)})
-        cur = d.get("current", {})
-        return {"lat": lat, "lon": lon, "time": cur.get("time", h["time"][0]), "ground_m": round(ground_m),
-                "temp_2m": cur.get("temperature_2m"), "profile": profile, "source": "Open-Meteo weather model"}
+        if time.time() >= _OM_DOWN_UNTIL[0]:
+            try:
+                value = _open_meteo(lat, lon)
+                with _lock:
+                    STATUS["atm_primary"] = {"ok": True, "at": time.time(), "detail": "ok"}
+                return value
+            except Exception as exc:
+                _OM_DOWN_UNTIL[0] = time.time() + 60
+                with _lock:
+                    STATUS["atm_primary"] = {"ok": False, "at": time.time(),
+                                             "detail": f"Open-Meteo: {type(exc).__name__}: {exc}"}
+        return _met_no(lat, lon)
     return cached(f"atm:{lat}:{lon}", 600, fetch)
 
 
+BLUE_MARBLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "vendor", "earth-blue-marble.jpg")
+GIBS = ("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap"
+        "&LAYERS=MODIS_Terra_CorrectedReflectance_TrueColor&SRS=EPSG:4326&BBOX=-180,-90,180,90"
+        "&WIDTH=4096&HEIGHT=2048&FORMAT=image/jpeg&TIME={day}")
+
+
+def _gibs_day(day):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(GIBS.format(day=day), headers=UA), timeout=60) as r:
+            data = r.read()
+        return data if len(data) > 200_000 else None     # blank "no data" tiles are tiny
+    except Exception:
+        return None
+
+
+def composite_satellite(frames, base_path=BLUE_MARBLE):
+    """frames: [(date, jpeg bytes)] newest first. Real MODIS pixels win, newest first; pixels with no data
+    (polar night, gaps between satellite passes) come from the next older day, and what is still empty
+    from NASA's static Blue Marble picture. Returns (jpeg bytes, dates used, share filled from Blue Marble)."""
+    from PIL import Image, ImageChops, ImageFilter
+    size = (4096, 2048)
+    out = Image.open(base_path).convert("RGB").resize(size)
+    covered = Image.new("L", size, 0)
+    for date, data in reversed(frames):                 # oldest first, so the newest paints last
+        im = Image.open(BytesIO(data)).convert("RGB")
+        if im.size != size:
+            im = im.resize(size)
+        mask = im.convert("L").point(lambda v: 255 if v > 10 else 0)       # pure black = no data
+        mask = mask.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(1.5))   # drop the dark fringe
+        out = Image.composite(im, out, mask)
+        covered = ImageChops.lighter(covered, mask)
+    real = sum(i * n for i, n in enumerate(covered.histogram())) / (255.0 * size[0] * size[1])
+    buf = BytesIO()
+    out.save(buf, "JPEG", quality=86, optimize=True)
+    return buf.getvalue(), [d for d, _ in frames], round(100 * (1 - real))
+
+
 def satellite_image():
-    """Real NASA GIBS MODIS Terra true-colour mosaic for the most recent day with full coverage."""
+    """NASA GIBS MODIS Terra true colour from the last three days, gaps filled (see composite_satellite)."""
     def fetch():
-        for back in (1, 2, 3):
-            day = time.strftime("%Y-%m-%d", time.gmtime(time.time() - back * 86400))
-            url = ("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap"
-                   "&LAYERS=MODIS_Terra_CorrectedReflectance_TrueColor&SRS=EPSG:4326&BBOX=-180,-90,180,90"
-                   f"&WIDTH=4096&HEIGHT=2048&FORMAT=image/jpeg&TIME={day}")
-            req = urllib.request.Request(url, headers=UA)
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = r.read()
-            if len(data) > 200_000:       # blank "no data" tiles are tiny
-                return {"date": day, "bytes": data}
-        raise RuntimeError("no GIBS imagery with coverage in the last 3 days")
+        days = [time.strftime("%Y-%m-%d", time.gmtime(time.time() - n * 86400)) for n in (1, 2, 3)]
+        with ThreadPoolExecutor(3) as ex:
+            raw = list(ex.map(_gibs_day, days))
+        frames = [(d, b) for d, b in zip(days, raw) if b]
+        if not frames:
+            raise RuntimeError("no GIBS imagery with coverage in the last 3 days")
+        data, used, filled = composite_satellite(frames)
+        return {"date": used[0], "dates": used, "filled_pct": filled, "bytes": data}
     return cached("satellite", 6 * 3600, fetch)
 
 
