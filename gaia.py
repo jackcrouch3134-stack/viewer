@@ -150,13 +150,13 @@ def _column(lat, lon, label):
     atm = earth.atmosphere(lat, lon)
     if atm.get("unavailable") or atm.get("temp_2m") is None:
         return None, ["weather feed unavailable"]
-    text = f"At {label} the air is {atm['temp_2m']} degrees C at 2 m right now (Open-Meteo weather model)."
+    text = f"At {label} the air is {atm['temp_2m']} degrees C at 2 m right now ({atm['source']})."
     prof = atm.get("profile") or []
     if prof:
         cold = min(prof, key=lambda p: p["temp_c"]); top = prof[-1]
         text += (f" Higher up the model gives {cold['temp_c']} degrees at {cold['height_km']} km above sea level"
                  f" and {top['temp_c']} at {top['height_km']} km.")
-    return text, [f"Open-Meteo model, {atm['time']} UTC"]
+    return text, [f"{atm['source']}, {atm['time']} UTC"]
 
 
 def _species(msg):

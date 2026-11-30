@@ -141,10 +141,12 @@ def api_chat():
 @app.route("/api/satellite.jpg")
 def api_satellite():
     img = earth.satellite_image()
-    if "bytes" not in img:
-        abort(503)
+    if "bytes" not in img:       # NASA unreachable: serve the static Blue Marble so the globe is never blank
+        return send_from_directory(os.path.join(app.root_path, "static", "vendor"), "earth-blue-marble.jpg",
+                                   max_age=300)
     return Response(img["bytes"], mimetype="image/jpeg",
-                    headers={"X-Image-Date": img["date"], "Cache-Control": "public, max-age=3600"})
+                    headers={"X-Image-Date": img["date"], "X-Image-Filled-Pct": str(img["filled_pct"]),
+                             "Cache-Control": "public, max-age=3600"})
 
 
 @app.route("/api/sources")
@@ -154,11 +156,11 @@ def api_sources():
         return {"ok": s["ok"], "age_s": round(time.time() - s["at"]), "detail": s["detail"]} if s else {"ok": None}
     sat = earth._cache.get("satellite", {}).get("v", {})
     return jsonify({"sources": [
-        {"name": "Planet imagery", "from": "NASA GIBS, MODIS Terra true colour", "what": "Real satellite mosaic of the whole Earth, one day old at best" + (f" (showing {sat['date']})" if sat.get("date") else ""), "status": status("satellite")},
+        {"name": "Planet imagery", "from": "NASA GIBS, MODIS Terra true colour", "what": "Real MODIS satellite imagery, newest of the last 3 days. Polar night and gaps between satellite passes are filled from older days, then from NASA's static Blue Marble picture" + (f" (newest day {sat['date']}; {sat['filled_pct']}% of the map is Blue Marble)" if sat.get("date") else ""), "status": status("satellite")},
         {"name": "Space station", "from": "wheretheiss.at", "what": "Live position, altitude and speed of the ISS (refreshed every few seconds)", "status": status("iss")},
         {"name": "Earthquakes", "from": "USGS", "what": "Every quake of magnitude 2.5+ in the last 24 hours (refreshed every 2 minutes)", "status": status("quakes")},
         {"name": "Wildlife", "from": "GBIF", "what": "Georeferenced sightings from the last two years, a sample of up to 30 per species. Where people saw animals, not live tracking", "status": status("sightings")},
-        {"name": "Air column", "from": "Open-Meteo weather model", "what": "Modelled temperature at pressure levels up to about 24 km and 2 m air temperature. Model output, not an instrument reading", "status": status("atm")},
+        {"name": "Air column", "from": "Open-Meteo weather model, MET Norway as fallback", "what": "Modelled temperature at pressure levels up to about 24 km and 2 m air temperature. Open-Meteo throttles shared cloud servers, so MET Norway then supplies the 2 m temperature only. Model output, not an instrument reading", "status": status("atm"), "primary": status("atm_primary")},
         {"name": "Upper atmosphere", "from": "Textbook reference values", "what": "Mesosphere, thermosphere and exosphere ranges are typical values, not live data. No open feed reaches there", "status": {"ok": None}},
     ]})
 
@@ -260,6 +262,10 @@ def api_health():
         "frontend": frontend_ai.status,
         "ui": ui_agent.status,
     })
+
+
+# Warm the satellite composite in the background so the first visitor does not wait ~10 s for the globe texture.
+threading.Thread(target=earth.satellite_image, daemon=True).start()
 
 
 if __name__ == "__main__":

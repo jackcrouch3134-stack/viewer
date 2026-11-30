@@ -318,8 +318,9 @@ async function probe(lat, lon) {
   const [atm, near] = [await api(`/api/atmosphere?lat=${lat}&lon=${lon}`), nearby(lat, lon)];
   let html = `<p class="insp-title">${fmtLL(lat, lon)}</p>`;
   if (atm.temp_2m !== undefined && atm.temp_2m !== null) {
-    html += `<small class="hint">Weather model (Open-Meteo), ${esc(atm.time)} UTC · ground ${atm.ground_m} m</small>`;
+    html += `<small class="hint">${esc(atm.source || "Weather model")}, ${esc(atm.time)} UTC · ground ${atm.ground_m} m</small>`;
     html += kv([["Air at 2 m", `${atm.temp_2m}°C`]]);
+    if (!atm.profile?.length) html += '<small class="hint">No upper-air levels from this source right now.</small>';
     if (atm.profile?.length) {
       const min = Math.min(...atm.profile.map((p) => p.temp_c)), max = Math.max(...atm.profile.map((p) => p.temp_c));
       html += '<div class="profile">' + atm.profile.slice().reverse().map((p) => {
