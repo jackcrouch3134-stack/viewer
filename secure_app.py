@@ -6,7 +6,8 @@ from collections import defaultdict, deque
 from threading import Lock
 from urllib.parse import urlsplit
 from flask import jsonify, request
-from app import app, state
+from app import app
+from backend_ai import backend_ai
 TOKEN = os.environ.get("VIEWER_ACCESS_TOKEN", "")
 ORIGINS = {x.strip() for x in os.environ.get("ALLOWED_ORIGINS", "").split(",") if x.strip()}
 if len(TOKEN) < 32:
@@ -51,7 +52,7 @@ def protect():
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or set(data) != {"code"} or not isinstance(data.get("code"), str) or not data["code"].strip() or len(data["code"]) > 32000:
             return jsonify(error="Send one nonempty code string, at most 32000 characters"), 400
-        if len(state["modules"]) >= 500:
+        if len(backend_ai.modules) >= 500:
             return jsonify(error="Session registration limit reached"), 409
 
 @app.after_request

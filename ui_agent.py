@@ -6,6 +6,11 @@ class UIAgent:
         self.safe_mode = True
         self.status = "ONLINE"
 
+    def reset(self):
+        self.gesture_history = 0
+        self.pending_alerts = 0
+        self.feedback_queue = []
+
     def handle_gesture(self, gesture_type, data):
         """Process user gesture."""
         self.gesture_history += 1
