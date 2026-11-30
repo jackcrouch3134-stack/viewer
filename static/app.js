@@ -61,9 +61,14 @@ function playScene(day, title, lines, then) {
   $("scene").hidden = false; show();
   $("sceneNext").onclick = () => { if (++i < lines.length) show(); else { $("scene").hidden = true; then && then(); } };
 }
+// Feeds are shared server state, so a chapter switches on the feed it needs before it starts (a visitor may have turned it off).
+const FEED_FOR = { iss: ["iss"], quake: ["quakes"], sighting: ["sightings", "cartoon"] };
+async function ensureFeeds(event) {
+  for (const f of FEED_FOR[event] || []) if (fe.feeds?.[f] === false) await control("feed", { feed: f, on: true });
+}
 function introChapter() {
   const c = currentChapter(); if (!c) return;
-  setMood(c.mood); playScene(c.day, c.title, c.intro, () => { prog.seen = true; saveProg(); });
+  setMood(c.mood); ensureFeeds(c.event); playScene(c.day, c.title, c.intro, () => { prog.seen = true; saveProg(); });
 }
 function storyEvent(type, detail) {
   const c = currentChapter(); if (!c || !prog.seen || !$("scene").hidden) return;
@@ -84,9 +89,35 @@ function storyEvent(type, detail) {
 }
 $("recap").onclick = () => { const c = currentChapter(); if (c) playScene(c.day, c.title, c.intro, null); else playScene("Epilogue", story.title, [story.ending], null); };
 $("restart").onclick = () => { prog = { idx: 0, count: 0, seen: false }; saveProg(); renderStory(); introChapter(); };
+// "Show me": switches on the feed the chapter needs, then flies the camera to what it asks you to tap.
+async function showMe() {
+  const c = currentChapter(); if (!c) return;
+  await ensureFeeds(c.event);
+  let view = null, line = `${c.goal}.`;
+  if (c.event === "iss") {
+    if (live?.iss?.lat !== undefined) { view = { lat: live.iss.lat, lng: live.iss.lon, altitude: 0.9 }; line = "The station is here. Tap the little satellite."; }
+    else line = "I can't see the station's position right now. Give it a moment.";
+  } else if (c.event === "quake") {
+    const q = (live?.quakes?.items || []).slice().sort((a, b) => b.mag - a.mag)[0];
+    if (q) { view = { lat: q.lat, lng: q.lon, altitude: 0.9 }; line = `Tap the quake marker here: M${q.mag}, ${q.place}.`; }
+    else line = "No quakes in the feed right now. Try again soon.";
+  } else if (c.event === "sighting") {
+    const s = pick((live?.sightings?.items || []).slice(0, 5));
+    if (s) { view = { lat: s.lat, lng: s.lon, altitude: 0.9 }; line = `Tap the ${s.name} here.`; }
+  } else if (c.event === "layer") {
+    const el = document.querySelector(`.layer[data-id="${c.match}"]`);
+    if (el) { el.classList.add("nudge"); setTimeout(() => el.classList.remove("nudge"), 3600); }
+    line = `Choose ${c.match} in the Atmosphere list.`;
+  } else if (c.event === "compile") { $("bench").hidden = false; line = "Press Compile in the Workbench."; }
+  else if (c.event === "probe") line = "Tap anywhere on the planet.";
+  if (view) globe.pointOfView(view, 1500);
+  say(line);
+}
+$("showMe").onclick = showMe;
 (async () => {
   story = await api("/api/story"); renderStory();
   if (!prog.seen && currentChapter()) setTimeout(() => (prog.idx === 0 && prog.count === 0 ? playScene("Prologue", story.title, [story.premise], introChapter) : introChapter()), 900);
+  else if (currentChapter()) setTimeout(() => ensureFeeds(currentChapter().event), 1200);
 })();
 
 // ---- Earth: the planet as a friend (lines come from /api/gaia, only when a rule's criterion is met) ----
@@ -116,12 +147,12 @@ setTimeout(() => gaiaSpeak("idle"), 6000);
 
 // ---- floating Earth HUD: roams the screen, avoids panels and edges, can be dragged --------------
 const hud = $("gaia"), HUD_W = 132, HUD_H = 190;
-const H = { x: Math.max(280, innerWidth * 0.36), y: 100, vx: -14, vy: -9, hold: 0, dragging: false, rects: [], rectsAt: 0 };
+const H = { x: Math.max(280, innerWidth * 0.36), y: innerWidth <= 700 ? 300 : 100, vx: -14, vy: -9, hold: 0, dragging: false, rects: [], rectsAt: 0 };
 function obstacleRects() {
   const now = performance.now();
   if (now - H.rectsAt < 300) return H.rects;
   H.rectsAt = now;
-  H.rects = [...document.querySelectorAll(".side .panel, .left .card, .dock, .guide .avatar, .brand, .bench:not([hidden]), .scene:not([hidden])")]
+  H.rects = [...document.querySelectorAll(".side .panel, .left .card, .agents .card, .dock, .guide .avatar, .guide .bubble, .brand, .bench:not([hidden]), .scene:not([hidden])")]
     .map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
   return H.rects;
 }
@@ -131,7 +162,7 @@ function placeHud() {
   H.x = Math.max(6, Math.min(innerWidth - HUD_W - 6, H.x));
   H.y = Math.max(6, Math.min(innerHeight - HUD_H - 6, H.y));
   hud.style.transform = `translate(${H.x.toFixed(1)}px,${H.y.toFixed(1)}px)`;
-  hud.classList.toggle("flip", H.x < 280);
+  hud.classList.toggle("flip", H.x < 548);
 }
 function roamStep(dt) {
   const rects = obstacleRects();
@@ -225,7 +256,8 @@ function frame(t) {
     placeHud();
     if (moving && t - lastRedraw > 90) {
       lastRedraw = t; globe.htmlElementsData(globe.htmlElementsData());
-      if (!following) globe.pointOfView({ lat: rider.lat, lng: rider.lon }, 120);
+      // Gaia roams on its own; only a visitor steering the rider (or GPS) pulls the camera along, so Show me and clicks stick.
+      if (!following && R.driver !== "gaia") globe.pointOfView({ lat: rider.lat, lng: rider.lon }, 120);
       if (t - R.sent > 2500) { R.sent = t; fe.focus = { lat: rider.lat, lon: rider.lon }; api("/api/control", { control: "focus", value: { lat: rider.lat, lon: rider.lon } }); }
     }
   } catch (err) { console.error("HUD frame error", err); }
@@ -242,7 +274,7 @@ const globe = Globe()($("globe"))
   .globeImageUrl("/api/satellite.jpg")
   .bumpImageUrl("/static/vendor/earth-topology.png")
   .backgroundImageUrl("/static/vendor/night-sky.png")
-  .atmosphereColor("#ffb0e0").atmosphereAltitude(0.28)
+  .atmosphereColor("#8fd3ff").atmosphereAltitude(0.28)
   .pointLat("lat").pointLng("lon").pointColor("color").pointAltitude("alt").pointRadius("rad")
   .pointLabel((d) => `<div class="tip">${esc(d.label)}</div>`)
   .ringLat("lat").ringLng("lon").ringColor(() => (t) => `rgba(255,184,77,${1 - t})`)
@@ -254,8 +286,11 @@ const globe = Globe()($("globe"))
     el.style.pointerEvents = "auto";
     if (d.kind === "rider") {
       el.innerHTML = `<div class="rider-pin">${document.querySelector(".rider-svg").outerHTML}</div>`;
+    } else if (d.kind === "quake") {
+      el.innerHTML = `<div class="qdot${d.mag >= 5 ? " big" : ""}" title="${esc(d.label)}"></div>`;
+      el.onclick = () => inspectPoint(d);
     } else if (d.kind === "iss") {
-      el.innerHTML = `<div style="font-size:28px;cursor:pointer;filter:drop-shadow(0 0 8px #fff)" title="International Space Station">🛰️</div>`;
+      el.innerHTML = `<div class="sprite" title="International Space Station">🛰️</div>`;
       el.onclick = () => inspectIss();
     } else {
       el.innerHTML = `<div class="sprite" title="${esc(d.name)}">${EMOJI[d.species] || "🐾"}</div>`;
@@ -265,6 +300,11 @@ const globe = Globe()($("globe"))
   })
   .onGlobeClick(({ lat, lng }) => probe(lat, lng))
   .onPointClick((d) => inspectPoint(d));
+// Warm sun from one side, cool sky fill: the golden-hour light of a family film.
+globe.scene().traverse((o) => {
+  if (o.isAmbientLight) { o.color.set("#c4dcff"); o.intensity = 1.15; }
+  if (o.isDirectionalLight) { o.color.set("#ffe2b8"); o.intensity = 1.5; }
+});
 globe.controls().autoRotateSpeed = 0.5;
 globe.controls().enableDamping = true;
 window.addEventListener("resize", () => globe.width(innerWidth).height(innerHeight));
@@ -275,13 +315,20 @@ globe.controls().addEventListener("end", () => { const p = globe.pointOfView(); 
 function viewAltitude(zoom, layer) { return (LAYER_STYLE[layer]?.[2] ?? 1.5) + 1.2 / zoom; }
 let lastLayer = null, lastZoom = null;
 
+// Objects are kept between refreshes, so three-globe keeps the same element or mesh for each one
+// instead of rebuilding it (and restarting its animation) every few seconds.
+let quakeObjs = new Map(), ringObjs = new Map();
+const issObj = { kind: "iss", lat: 0, lon: 0 };
+let trailVer = 0, shownTrail = -1;
 function drawData() {
   if (!live) return;
-  const pts = [], rings = [], html = [];
+  const pts = [], rings = [], html = [], qNext = new Map(), rNext = new Map();
   if (fe.feeds?.quakes && live.quakes?.items) {
     for (const q of live.quakes.items) {
-      pts.push({ ...q, kind: "quake", color: q.mag >= 5 ? "#ff3b3b" : q.mag >= 4 ? "#ff7a4a" : "#ffb04a", alt: 0.005 + q.mag * 0.012, rad: 0.18 + q.mag * 0.06, label: `M${q.mag} · ${q.place}` });
-      if (q.mag >= 4.5) rings.push({ lat: q.lat, lon: q.lon, maxR: q.mag * 1.6 });
+      const key = `${q.time}|${q.lat}|${q.lon}`;
+      const d = quakeObjs.get(key) || { ...q, kind: "quake", label: `M${q.mag} · ${q.place}` };
+      qNext.set(key, d); html.push(d);
+      if (q.mag >= 4.5) { const r = ringObjs.get(key) || { lat: q.lat, lon: q.lon, maxR: q.mag * 1.6 }; rNext.set(key, r); rings.push(r); }
     }
   }
   if (fe.feeds?.sightings && live.sightings?.items) {
@@ -292,12 +339,12 @@ function drawData() {
       if (fe.feeds?.cartoon) html.push(d); else pts.push(d);
     }
   }
+  quakeObjs = qNext; ringObjs = rNext;
   globe.pointsData(pts).ringsData(rings);
   const iss = live.iss;
-  if (fe.feeds?.iss && iss?.lat !== undefined) {
-    html.push({ kind: "iss", lat: iss.lat, lon: iss.lon });
-    globe.pathsData(issTrail.length > 1 ? [issTrail] : []);
-  } else globe.pathsData([]);
+  if (fe.feeds?.iss && iss?.lat !== undefined) { issObj.lat = iss.lat; issObj.lon = iss.lon; html.push(issObj); }
+  const trailKey = fe.feeds?.iss ? trailVer : -1;
+  if (trailKey !== shownTrail) { shownTrail = trailKey; globe.pathsData(fe.feeds?.iss && issTrail.length > 1 ? [issTrail] : []); }
   html.push(rider);
   globe.htmlElementsData(html);
   if (cloudMesh) cloudMesh.visible = !!fe.feeds?.cartoon;
@@ -407,7 +454,7 @@ async function pullLive() {
   if (!layers.length && live.layers) { layers = live.layers; buildLayers(); }
   const i = live.iss;
   if (i?.lat !== undefined) {
-    issTrail.push([i.lat, i.lon]); issTrail = issTrail.slice(-120);
+    issTrail.push([i.lat, i.lon]); issTrail = issTrail.slice(-120); trailVer++;
     if (following) globe.pointOfView({ lat: i.lat, lng: i.lon, altitude: 0.9 }, 3500);
   }
   $("n-iss").textContent = i?.lat !== undefined ? `${i.alt_km} km` : "offline";
