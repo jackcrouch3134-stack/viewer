@@ -2,14 +2,18 @@
 from datetime import datetime
 import threading
 import os
+import time
+import earth
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from agent_coordinator import AgentCoordinator
 from backend_ai import backend_ai
 from frontend_ai import frontend_ai
 from ui_agent import ui_agent
+import story
+import gaia
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 app = Flask(__name__, static_folder=str(STATIC_DIR))
@@ -104,9 +108,68 @@ def api_compile():
     })
 
 
-@app.route("/api/earth")
-def api_earth():
-    return jsonify(coordinator.get_earth())
+@app.route("/api/live")
+def api_live():
+    return jsonify(coordinator.get_live())
+
+
+@app.route("/api/story")
+def api_story():
+    return jsonify(story.story())
+
+
+@app.route("/api/gaia", methods=["POST"])
+def api_gaia():
+    ctx = request.get_json(silent=True) or {}
+    out = gaia.speak(ctx)
+    if out["line"]:
+        coordinator.log("Earth", out["line"][:80])
+    return jsonify(out)
+
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", ""))[:500]
+    rider = data.get("rider")
+    if not (isinstance(rider, dict) and isinstance(rider.get("lat"), (int, float)) and isinstance(rider.get("lon"), (int, float))):
+        rider = None
+    out = coordinator.route_chat(message, rider)
+    return jsonify(out)
+
+
+@app.route("/api/satellite.jpg")
+def api_satellite():
+    img = earth.satellite_image()
+    if "bytes" not in img:
+        abort(503)
+    return Response(img["bytes"], mimetype="image/jpeg",
+                    headers={"X-Image-Date": img["date"], "Cache-Control": "public, max-age=3600"})
+
+
+@app.route("/api/sources")
+def api_sources():
+    def status(key):
+        s = earth.STATUS.get(key)
+        return {"ok": s["ok"], "age_s": round(time.time() - s["at"]), "detail": s["detail"]} if s else {"ok": None}
+    sat = earth._cache.get("satellite", {}).get("v", {})
+    return jsonify({"sources": [
+        {"name": "Planet imagery", "from": "NASA GIBS, MODIS Terra true colour", "what": "Real satellite mosaic of the whole Earth, one day old at best" + (f" (showing {sat['date']})" if sat.get("date") else ""), "status": status("satellite")},
+        {"name": "Space station", "from": "wheretheiss.at", "what": "Live position, altitude and speed of the ISS (refreshed every few seconds)", "status": status("iss")},
+        {"name": "Earthquakes", "from": "USGS", "what": "Every quake of magnitude 2.5+ in the last 24 hours (refreshed every 2 minutes)", "status": status("quakes")},
+        {"name": "Wildlife", "from": "GBIF", "what": "Georeferenced sightings from the last two years, a sample of up to 30 per species. Where people saw animals, not live tracking", "status": status("sightings")},
+        {"name": "Air column", "from": "Open-Meteo weather model", "what": "Modelled temperature at pressure levels up to about 24 km and 2 m air temperature. Model output, not an instrument reading", "status": status("atm")},
+        {"name": "Upper atmosphere", "from": "Textbook reference values", "what": "Mesosphere, thermosphere and exosphere ranges are typical values, not live data. No open feed reaches there", "status": {"ok": None}},
+    ]})
+
+
+@app.route("/api/atmosphere")
+def api_atmosphere():
+    try:
+        lat, lon = float(request.args["lat"]), float(request.args["lon"])
+    except (KeyError, ValueError):
+        return jsonify(error="lat and lon are required numbers"), 400
+    return jsonify(coordinator.get_atmosphere(lat, lon))
 
 
 @app.route("/api/analyze", methods=["POST"])
@@ -124,13 +187,9 @@ def api_interpret():
     return jsonify({"status": "ok", "interpretation": result})
 
 
-@app.route("/api/simulation", methods=["POST"])
-def api_simulation():
-    action = (request.get_json(silent=True) or {}).get("action")
-    result = coordinator.route_simulation(action)
-    if result is None:
-        return jsonify(error="Unknown action"), 400
-    return jsonify({"status": "ok", "result": result, "frontend": frontend_ai.get_state()})
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    return jsonify({"status": "ok", "result": coordinator.route_reset()})
 
 
 @app.route("/api/compiler/modules")

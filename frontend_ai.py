@@ -1,14 +1,14 @@
-import time
-
 import earth
+
+VALID_FEEDS = {"quakes", "sightings", "iss", "cartoon"}
 
 
 class FrontendAI:
-    """Owns what the user sees: zoom, rotation, layers, selection and the mission clock."""
+    """Owns what the user sees: zoom, rotation, selected layer, active data feeds, focus point."""
 
     def __init__(self):
         self.status = "ONLINE"
-        self.theme = "Mission Control"
+        self.theme = "Storybook"
         self.safe_mode = True
         self.reset()
 
@@ -19,34 +19,9 @@ class FrontendAI:
         self.layers_visible = True
         self.layer = "troposphere"
         self.zoom_events = 0
-        self._started = None
-        self._banked = 0.0
+        self.feeds = {"quakes": True, "sightings": True, "iss": True, "cartoon": True}
+        self.focus = {"lat": 20.0, "lon": 0.0}
 
-    # --- mission clock -------------------------------------------------
-    def elapsed(self):
-        running = time.monotonic() - self._started if self._started else 0.0
-        return self._banked + running
-
-    @property
-    def running(self):
-        return self._started is not None
-
-    def start(self):
-        if not self.running:
-            self._started = time.monotonic()
-        return {"running": True}
-
-    def stop(self):
-        if self.running:
-            self._banked = self.elapsed()
-            self._started = None
-        return {"running": False}
-
-    @property
-    def signal_quality(self):
-        return earth.signal_at(self.elapsed())
-
-    # --- controls ------------------------------------------------------
     def set_panel(self, panel_name):
         self.panel = panel_name
         return {"panel": self.panel}
@@ -69,25 +44,26 @@ class FrontendAI:
             self.layer = layer_id
         return {"layer": self.layer}
 
+    def set_feed(self, value):
+        name, on = value["feed"], bool(value["on"])
+        if name in VALID_FEEDS:
+            self.feeds[name] = on
+        return {"feeds": self.feeds}
+
+    def set_focus(self, value):
+        self.focus = {"lat": max(-90, min(90, float(value["lat"]))),
+                      "lon": max(-180, min(180, float(value["lon"])))}
+        return {"focus": self.focus}
+
     def toggle_safe_mode(self, enabled):
         self.safe_mode = enabled
         return {"safe_mode": self.safe_mode}
 
     def get_state(self):
-        return {
-            "status": self.status,
-            "panel": self.panel,
-            "zoom": self.zoom,
-            "rotating": self.rotating,
-            "layers_visible": self.layers_visible,
-            "layer": self.layer,
-            "zoom_events": self.zoom_events,
-            "signal_quality": self.signal_quality,
-            "safe_mode": self.safe_mode,
-            "theme": self.theme,
-            "running": self.running,
-            "elapsed": round(self.elapsed(), 1),
-        }
+        return {"status": self.status, "panel": self.panel, "zoom": self.zoom,
+                "rotating": self.rotating, "layers_visible": self.layers_visible,
+                "layer": self.layer, "zoom_events": self.zoom_events, "feeds": self.feeds,
+                "focus": self.focus, "safe_mode": self.safe_mode, "theme": self.theme}
 
 
 frontend_ai = FrontendAI()

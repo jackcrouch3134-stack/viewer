@@ -43,7 +43,7 @@ def test_dashboard_state_includes_agent_payloads():
 
 def test_agents_share_one_activity_log():
     client = app.test_client()
-    client.post("/api/simulation", json={"action": "reset"})
+    client.post("/api/reset", json={})
     analysis = client.post("/api/analyze", json={"code": "def receive_x(p):\n    return p"}).get_json()["analysis"]
     assert analysis["intent"] == "receiver" and analysis["layer"] == "thermosphere"
     client.post("/api/compile", json={"code": "def receive_x(p):\n    return p"})

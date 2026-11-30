@@ -3,105 +3,185 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Earth-Aware | Satellite Intelligence</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <title>Earth-Aware</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/earth.css">
 </head>
 <body>
-<div class="container">
-  <header class="header">
-    <div class="header-title">
-      <p class="eyebrow">Interactive demo · simulated data</p>
-      <h1>Earth-Aware Satellite Intelligence</h1>
-      <p class="subtitle">Mission-control dashboard · three cooperating agents</p>
-    </div>
-    <div class="header-status">
-      <div class="clock">Mission Clock <strong id="clock">00:00:00</strong> UTC</div>
-      <button id="simBtn" class="btn btn-primary">Start Simulation</button>
-      <div class="status-indicator" id="systemStatus"><span class="pulse"></span> ONLINE</div>
-    </div>
+  <div id="globe"></div>
+  <div class="vignette"></div>
+
+  <header class="brand">
+    <h1>Earth<span>-Aware</span></h1>
+    <p>Live planet. Real data. <b id="utc">--:--:--</b> UTC</p>
   </header>
 
-  <section class="agents-panel">
-    <div class="agent-card backend-ai">
-      <div class="agent-header"><h3>Backend AI</h3><span class="agent-status" id="backendStatus">ONLINE</span></div>
-      <div class="big"><span id="compilationCount">0</span> compilations</div>
-      <p class="muted">Modules indexed: <span id="moduleCount">0</span> · v<span id="versionDisplay">1.0.0</span> (simulated)</p>
-    </div>
-    <div class="agent-card frontend-ai">
-      <div class="agent-header"><h3>Frontend AI</h3><span class="agent-status" id="frontendStatus">ONLINE</span></div>
-      <div class="big"><span id="zoomEvents">0</span> zoom/drag events</div>
-      <p class="muted">Zoom <span id="zoomLevel">1.00x</span> · Signal <span id="signalQuality">92.0%</span></p>
-    </div>
-    <div class="agent-card ui-agent">
-      <div class="agent-header"><h3>UI Agent</h3><span class="agent-status" id="uiStatus">ONLINE</span></div>
-      <div class="big"><span id="gestureCount">0</span> interactions</div>
-      <p class="muted">Alerts <span id="alertCount">0</span> · Safe <span id="safeMode">ON</span></p>
-    </div>
+  <aside class="left">
+  <div class="agents">
+    <div class="card be"><i>Backend AI</i><b id="compilationCount">0</b><small>live pulls <span id="updateCount">0</span> · v<span id="versionDisplay">2</span></small></div>
+    <div class="card fe"><i>Frontend AI</i><b id="zoomEvents">0</b><small>view moves · zoom <span id="zoomLevel">1.00</span>x</small></div>
+    <div class="card ui"><i>UI Agent</i><b id="gestureCount">0</b><small>interactions · alerts <span id="alertCount">0</span></small></div>
+  </div>
+  <section class="card story" id="story">
+    <i id="chapTag">Story</i>
+    <b id="chapTitle">The Long Silence</b>
+    <small id="chapGoal"></small>
+    <div class="pips" id="pips"></div>
+    <div class="story-actions"><button class="btn small" id="recap">Replay scene</button><button class="btn small ghost" id="restart">Restart story</button></div>
   </section>
+  </aside>
 
-  <section class="viewer-grid">
-    <div class="panel">
-      <div class="panel-header">Earth Observation Console</div>
-      <div class="satellite-display">
-        <div class="globe-wrap" id="globeWrap">
-          <div class="earth-sphere" id="globe"><div class="earth-rotation"></div></div>
-        </div>
-        <p class="muted center">Orbit timer <span id="orbit">0</span>s · 137.1 MHz · <span id="signal2">92.0</span>%</p>
-        <div class="button-row">
-          <button class="btn" id="zoomIn">Zoom +</button>
-          <button class="btn" id="zoomOut">Zoom -</button>
-          <button class="btn" id="rotBtn">Stop Rotation</button>
-          <button class="btn" id="resetGlobe">Reset Globe</button>
-          <button class="btn btn-secondary" id="resetAll">Reset Demo</button>
-        </div>
+  <aside class="side">
+    <section class="panel">
+      <h2>Atmosphere <small>click a layer to fly there</small></h2>
+      <div id="layers" class="layers"></div>
+    </section>
+    <section class="panel">
+      <h2>Live feeds</h2>
+      <div class="chips" id="feeds">
+        <button class="chip" data-feed="iss"><span class="dot iss"></span>ISS <em id="n-iss">-</em></button>
+        <button class="chip" data-feed="quakes"><span class="dot quake"></span>Quakes <em id="n-quakes">-</em></button>
+        <button class="chip" data-feed="cartoon"><span class="dot" style="background:#9bfff0"></span>Cartoon animals</button>
+        <button class="chip" data-feed="sightings"><span class="dot sight"></span>Wildlife <em id="n-sightings">-</em></button>
       </div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <section class="panel" id="sourcesPanel">
+      <h2>Where the data comes from</h2>
+      <div id="sources" class="hint">Loading...</div>
+    </section>
+    <section class="panel" id="inspector">
+      <h2>Inspector</h2>
+      <div id="inspect"><p class="hint">Click anywhere on the planet, a quake, an animal sighting or the space station.</p></div>
+    </section>
+  </aside>
+
+  <div class="dock">
+    <button class="btn" id="zoomIn">Zoom +</button>
+    <button class="btn" id="zoomOut">Zoom -</button>
+    <button class="btn" id="rotBtn">Pause spin</button>
+    <button class="btn" id="followIss">Follow ISS</button>
+    <button class="btn" id="autoBtn" title="Let Jack explore and play the story on his own">Autopilot</button>
+    <button class="btn" id="arBtn">AR room</button>
+    <button class="btn" id="gpsBtn">Lock GPS</button>
+    <button class="btn" id="chatBtn">Talk to Earth</button>
+    <button class="btn" id="benchBtn">Workbench</button>
+    <button class="btn ghost" id="resetAll">Reset</button>
+  </div>
+
+  <div class="guide" id="guide">
+    <div class="bubble" id="bubble"><p id="say">Hi, I'm Jack. Tap the planet and I'll tell you what's happening there right now.</p></div>
+    <svg class="avatar" viewBox="0 0 240 360" aria-label="Jack, your guide">
+      <defs>
+        <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9a8"/><stop offset=".55" stop-color="#e8b85a"/><stop offset="1" stop-color="#b9792f"/></linearGradient>
+        <linearGradient id="coat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4a7a"/><stop offset="1" stop-color="#1c2547"/></linearGradient>
+        <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe0cc"/><stop offset="1" stop-color="#f3b99c"/></linearGradient>
+        <radialGradient id="mako" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#d9fff6"/><stop offset=".45" stop-color="#4ff0d2"/><stop offset="1" stop-color="#0b8f9c"/></radialGradient>
+        <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e9f1ff"/><stop offset="1" stop-color="#7d8fb5"/></linearGradient>
+        <radialGradient id="glow"><stop offset="0" stop-color="#4ff0d2" stop-opacity=".55"/><stop offset="1" stop-color="#4ff0d2" stop-opacity="0"/></radialGradient>
+      </defs>
+      <g class="float">
+        <ellipse cx="120" cy="345" rx="70" ry="10" fill="#000" opacity=".25"/>
+        <circle cx="120" cy="150" r="110" fill="url(#glow)"/>
+        <!-- sword on back -->
+        <g transform="rotate(-28 120 190)"><rect x="150" y="30" width="26" height="250" rx="8" fill="url(#steel)"/><rect x="143" y="262" width="40" height="12" rx="5" fill="#3a2f57"/><rect x="156" y="274" width="14" height="40" rx="6" fill="#5a3f2a"/></g>
+        <!-- cloak / body -->
+        <path d="M58 200 Q120 170 182 200 L198 330 Q120 352 42 330 Z" fill="url(#coat)"/>
+        <path d="M96 196 L120 330 L144 196 Z" fill="#e9eefc" opacity=".92"/>
+        <path d="M120 200 L120 330" stroke="#8fa1d6" stroke-width="2"/>
+        <!-- shoulder armor -->
+        <path d="M44 205 Q52 176 92 186 L88 218 Q60 226 44 205Z" fill="#9aa8c9"/><path d="M44 205 Q52 176 92 186" stroke="#fff" stroke-width="3" fill="none" opacity=".6"/>
+        <circle cx="70" cy="204" r="6" fill="url(#mako)"/>
+        <!-- neck -->
+        <rect x="104" y="170" width="32" height="30" rx="12" fill="url(#skin)"/>
+        <!-- back hair spikes -->
+        <path d="M44 96 L10 58 L56 74 L38 22 L84 54 L96 6 L122 52 L152 4 L162 56 L206 24 L190 78 L232 70 L196 112 Z" fill="url(#hair)" stroke="#8a5a22" stroke-width="2" stroke-linejoin="round"/>
+        <!-- face -->
+        <ellipse cx="120" cy="124" rx="56" ry="64" fill="url(#skin)"/>
+        <!-- fringe -->
+        <path d="M62 112 Q70 52 120 50 Q172 52 180 112 Q160 82 138 94 Q128 70 112 92 Q90 74 80 106 Q70 100 62 112Z" fill="url(#hair)" stroke="#8a5a22" stroke-width="2" stroke-linejoin="round"/>
+        <!-- eyes -->
+        <g class="blink">
+          <ellipse cx="96" cy="128" rx="14" ry="17" fill="#fff"/><ellipse cx="146" cy="128" rx="14" ry="17" fill="#fff"/>
+          <circle cx="98" cy="130" r="11" fill="url(#mako)"/><circle cx="144" cy="130" r="11" fill="url(#mako)"/>
+          <circle cx="98" cy="130" r="4.5" fill="#06303a"/><circle cx="144" cy="130" r="4.5" fill="#06303a"/>
+          <circle cx="102" cy="125" r="3.4" fill="#fff"/><circle cx="148" cy="125" r="3.4" fill="#fff"/>
+        </g>
+        <path id="browL" d="M80 112 Q96 104 110 112" stroke="#8a5a22" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <path id="browR" d="M132 112 Q146 104 162 112" stroke="#8a5a22" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <path d="M118 140 Q122 148 126 144" stroke="#d9957a" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+        <path id="mouth" d="M104 158 Q121 172 138 158" stroke="#b5524a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <ellipse cx="80" cy="148" rx="9" ry="5" fill="#ff9a9a" opacity=".45"/><ellipse cx="162" cy="148" rx="9" ry="5" fill="#ff9a9a" opacity=".45"/>
+      </g>
+    </svg>
+  </div>
+
+  <div class="gaia" id="gaia">
+    <div class="gbubble" id="gbubble" hidden><p id="gline"></p><small id="gwhy"></small></div>
+    <div class="mini" id="mini" title="Earth, the planet. Tap to chat, drag to move me.">
+      <div class="mini-globe" id="miniMap"></div>
+      <div class="rider" id="rider"><svg viewBox="0 0 40 44" class="rider-svg" aria-hidden="true"><path d="M5 20 L1 8 L12 14 L13 2 L21 11 L27 1 L29 13 L39 7 L35 21Z" fill="#f2c25e" stroke="#8a5a22" stroke-width="1.2" stroke-linejoin="round"/><ellipse cx="20" cy="25" rx="13" ry="14" fill="#ffe0cc"/><path d="M8 22 Q10 9 20 9 Q30 9 32 22 Q27 15 22 18 Q19 12 15 18 Q11 15 8 22Z" fill="#f2c25e"/><circle cx="15" cy="26" r="3" fill="#4ff0d2"/><circle cx="26" cy="26" r="3" fill="#4ff0d2"/><circle cx="15.6" cy="25.2" r="1" fill="#fff"/><circle cx="26.6" cy="25.2" r="1" fill="#fff"/><path d="M16 33 Q20.5 36 25 33" stroke="#b5524a" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>
+      <svg viewBox="0 0 100 100" class="gface">
+        <g class="gblink"><circle cx="28" cy="20" r="4" fill="#fff"/><circle cx="72" cy="20" r="4" fill="#fff"/>
+        <circle cx="28.6" cy="20.6" r="2.2" fill="#1b2a52"/><circle cx="72.6" cy="20.6" r="2.2" fill="#1b2a52"/></g>
+        <path id="gmouth" d="M44 12 Q50 17 56 12" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      </svg>
     </div>
-
-    <div class="panel">
-      <div class="panel-header">Atmospheric Layers (simulated)
-        <button class="btn small" id="layersBtn">Layer Visibility: ON</button></div>
-      <div class="atmosphere-display" id="layers"></div>
-      <div id="atmosphereStatus" class="status-text">Select a layer, then Interpret.</div>
+    <div class="gctl">
+      <button class="gk" data-k="left" aria-label="Drive left">&#9664;</button>
+      <button class="gk" data-k="up" aria-label="Drive up">&#9650;</button>
+      <button class="gk" data-k="down" aria-label="Drive down">&#9660;</button>
+      <button class="gk" data-k="right" aria-label="Drive right">&#9654;</button>
     </div>
+    <button class="gdrv" id="gdrv" title="Who is driving the little rider">Driver: <b id="gdrvName">Earth</b></button>
+    <span class="gname">Earth <em id="gcoord"></em></span>
+  </div>
 
-    <div class="panel">
-      <div class="panel-header">Biological Tracking (simulated)</div>
-      <div class="biology-display" id="species"></div>
-      <div class="status-text">Migration corridor pulse nominal (simulated).</div>
+  <div class="chat" id="chat" hidden>
+    <div class="chat-head"><div><b>Earth</b> <small id="awName">Dormant</small></div><button class="btn small" id="chatClose">Close</button></div>
+    <div class="aw"><span id="awBar"></span></div>
+    <div class="chat-log" id="chatLog"></div>
+    <form class="chat-form" id="chatForm"><input id="chatInput" autocomplete="off" maxlength="300" placeholder="Ask the Earth anything it can sense..."><button class="btn primary small">Send</button></form>
+  </div>
+
+  <div class="ar" id="ar" hidden>
+    <video id="arVideo" playsinline muted autoplay></video>
+    <div class="ar-mira" id="arMira"></div>
+    <div class="ar-hud">
+      <span class="gpschip" id="arGps">GPS: off</span>
+      <span class="gpschip" id="arOrient">Orientation: off</span>
     </div>
-  </section>
-
-  <section class="panel compiler-panel">
-    <div class="panel-header">Module Workbench (static parser · safe mode)</div>
-    <div class="compiler-interface">
-      <p class="muted">Local demonstration only. No code is executed. Analyze parses statically, Compile registers a simulated module, Interpret summarizes the selected layer.</p>
-      <textarea id="codeInput" rows="7" spellcheck="false"></textarea>
-      <div class="button-row">
-        <button id="analyzeBtn" class="btn btn-secondary">Analyze</button>
-        <button id="compileBtn" class="btn btn-primary">Compile demo</button>
-        <button id="interpretBtn" class="btn btn-tertiary">Interpret</button>
-        <button id="clearBtn" class="btn">Reset</button>
-      </div>
-      <div id="compilerStatus" class="compiler-status">Ready</div>
+    <p class="ar-hint" id="arHint">Point at your floor and tap to stand Jack there. Turn around: he stays put.</p>
+    <div class="ar-bar">
+      <button class="btn small" id="arSmaller">Smaller</button>
+      <button class="btn small" id="arBigger">Bigger</button>
+      <button class="btn small" id="arRecenter">Re-place</button>
+      <button class="btn small ghost" id="arClose">Exit AR</button>
     </div>
-  </section>
+  </div>
 
-  <section class="panel">
-    <div class="panel-header">Synchronized Counters</div>
-    <div class="counters">
-      <div>Backend AI compilations <strong id="c1">0</strong></div>
-      <div>Frontend zoom actions <strong id="c2">0</strong></div>
-      <div>UI interactions <strong id="c3">0</strong></div>
+  <div class="scene" id="scene" hidden>
+    <p class="scene-day" id="sceneDay"></p>
+    <h2 id="sceneTitle"></h2>
+    <p id="sceneText"></p>
+    <button class="btn primary" id="sceneNext">Continue</button>
+  </div>
+
+  <div class="bench" id="bench" hidden>
+    <div class="bench-head"><h2>Module workbench</h2><button class="btn small" id="benchClose">Close</button></div>
+    <p class="hint">Static analysis only: nothing you paste is ever executed. Compile registers the module, and its intent decides which atmospheric layer it observes.</p>
+    <textarea id="codeInput" rows="9" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="btn" id="analyzeBtn">Analyze</button>
+      <button class="btn primary" id="compileBtn">Compile</button>
+      <button class="btn" id="interpretBtn">Interpret layer</button>
     </div>
-  </section>
+    <div id="compilerStatus" class="status">Ready</div>
+    <h3>Activity</h3><div id="recentModules" class="activity"></div>
+  </div>
 
-  <section class="panel">
-    <div class="panel-header">Recent Activity (max 8)</div>
-    <div class="activity-list" id="recentModules"></div>
-  </section>
-
-  <footer class="footer"><p>Earth-Aware · every number above is shared by all three agents · simulated data</p></footer>
-</div>
-<script src="/static/app.js"></script>
+  <script src="/static/vendor/globe.gl.min.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
