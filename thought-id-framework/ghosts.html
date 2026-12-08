@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ghost View</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--ink:37,99,235}
+@media (prefers-color-scheme:dark){:root{--bg:#101014;--fg:#eee;--mut:#999;--ink:96,165,250}}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+body{padding:12px;max-width:640px;margin:auto}
+canvas{width:100%;aspect-ratio:1/1;display:block;border-radius:12px;touch-action:none}
+label{display:block;color:var(--mut);font-size:13px;margin:8px 0 2px}input[type=range]{width:100%}
+</style></head><body>
+<canvas id="c" width="800" height="800"></canvas>
+<label>Time (drag to watch ghosts return and darken)</label>
+<input id="t" type="range" min="0" max="100" value="100">
+<label>Turn the sphere</label>
+<input id="r" type="range" min="-180" max="180" value="0">
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lb"> Show IDs (off = sight only)</label>
+<script>
+// Ghost data: each ghost returns from an origin thought. Position = sphere (lat, lon).
+// sample session; replace with output of expressions.py ghost() + positions.py sphere()
+const ghosts=[
+ {id:"T-000003",lat:20,lon:-60,t:0,from:null},
+ {id:"T-000020/GHO-001",lat:28,lon:-40,t:30,from:"T-000003"},
+ {id:"T-000025/GHO-001",lat:35,lon:-20,t:60,from:"T-000003"},
+ {id:"T-000031/GHO-001",lat:30,lon:-5,t:85,from:"T-000003"},
+ {id:"T-000007",lat:-35,lon:50,t:10,from:null},
+ {id:"T-000040/GHO-001",lat:-30,lon:70,t:75,from:"T-000007"}
+];
+const cv=document.getElementById("c"),g=cv.getContext("2d"),W=800,R=330;
+const ink=a=>`rgba(${getComputedStyle(document.documentElement).getPropertyValue("--ink")},${a})`;
+function proj(lat,lon,rot){
+  const la=lat*Math.PI/180,lo=(lon+rot)*Math.PI/180;
+  const x=Math.cos(la)*Math.sin(lo),y=Math.sin(la),z=Math.cos(la)*Math.cos(lo);
+  return {x:W/2+x*R,y:W/2-y*R,z};
+}
+function draw(){
+  const tmax=+document.getElementById("t").value,rot=+document.getElementById("r").value;
+  g.clearRect(0,0,W,W);
+  // sphere outline + faint grid
+  g.strokeStyle=ink(.25);g.lineWidth=2;g.beginPath();g.arc(W/2,W/2,R,0,7);g.stroke();
+  g.lineWidth=1;g.strokeStyle=ink(.1);
+  for(let la=-60;la<=60;la+=30){g.beginPath();for(let lo=-180;lo<=180;lo+=5){const p=proj(la,lo,rot);if(p.z>0)g.lineTo(p.x,p.y);else g.moveTo(p.x,p.y)}g.stroke()}
+  for(let lo=-180;lo<180;lo+=30){g.beginPath();for(let la=-90;la<=90;la+=5){const p=proj(la,lo,rot);if(p.z>0)g.lineTo(p.x,p.y);else g.moveTo(p.x,p.y)}g.stroke()}
+  const live=ghosts.filter(o=>o.t<=tmax),byId={};live.forEach(o=>byId[o.id.split("/")[0]]=o);
+  // lineage lines (origin -> each return)
+  live.forEach(o=>{if(!o.from)return;const a=byId[o.from];if(!a)return;
+    const p=proj(a.lat,a.lon,rot),q=proj(o.lat,o.lon,rot);
+    if(p.z>0&&q.z>0){g.strokeStyle=ink(.35);g.setLineDash([6,8]);g.beginPath();g.moveTo(p.x,p.y);g.lineTo(q.x,q.y);g.stroke();g.setLineDash([])}});
+  // ghosts: faint halo grows and darkens with every return
+  live.forEach(o=>{
+    const origin=o.from||o.id.split("/")[0];
+    const returns=live.filter(x=>x.from===origin).length+(o.from?0:0);
+    const k=o.from?live.filter(x=>x.from===o.from&&x.t<=o.t).length:0;   // which return this is
+    const p=proj(o.lat,o.lon,rot);if(p.z<=0)return;
+    const r=14+k*7, a=Math.min(.15+k*.2,.9);
+    const grad=g.createRadialGradient(p.x,p.y,0,p.x,p.y,r*2);
+    grad.addColorStop(0,ink(a));grad.addColorStop(1,ink(0));
+    g.fillStyle=grad;g.beginPath();g.arc(p.x,p.y,r*2,0,7);g.fill();
+    g.fillStyle=ink(o.from?a:.9);g.beginPath();g.arc(p.x,p.y,o.from?6:9,0,7);g.fill();
+    if(document.getElementById("lb").checked){g.fillStyle=ink(.9);g.font="18px ui-monospace,monospace";g.fillText(o.id,p.x+12,p.y-12)}
+  });
+}
+["t","r","lb"].forEach(i=>document.getElementById(i).addEventListener("input",draw));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",draw);
+draw();
+</script></body></html>

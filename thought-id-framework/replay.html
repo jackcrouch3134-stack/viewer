@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thought Replay</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f3f3f3;--acc:#2563eb;--bad:#dc2626;--good:#16a34a}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#eee;--mut:#999;--card:#222;--acc:#60a5fa;--bad:#f87171;--good:#4ade80}}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;margin:0;padding:14px;max-width:640px;margin:auto}
+h2{margin:6px 0}video{width:100%;border-radius:10px;background:#000;max-height:220px}
+#id{font:600 clamp(15px,4.5vw,22px) ui-monospace,monospace;color:var(--acc);background:var(--card);padding:12px;border-radius:10px;word-break:break-all}
+#txt{font-size:18px;margin:10px 0}
+.card{background:var(--card);border-radius:10px;padding:10px;margin:10px 0;font-size:14px}
+#regions{display:flex;flex-wrap:wrap;gap:6px}.r{padding:6px 10px;border-radius:16px;border:1px solid var(--mut);font-size:13px;color:var(--mut)}
+.r.on{background:var(--acc);color:#fff;border-color:var(--acc)}.r.seen{border-color:var(--acc);color:var(--fg)}
+input[type=range]{width:100%}button{font-size:16px;padding:8px 14px;border-radius:8px;border:1px solid var(--mut);background:var(--card);color:var(--fg)}
+.good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;font-size:12px;border-collapse:collapse}td,th{padding:3px;text-align:left}
+label.f{display:block;font-size:13px;color:var(--mut);margin:6px 0}
+</style></head><body>
+<h2>Thought Replay</h2>
+<video id="v" controls playsinline hidden></video>
+<label class="f">Optional video (stays on your device): <input type="file" id="vf" accept="video/*"></label>
+<label class="f">Load a session JSON from process_log.py: <input type="file" id="jf" accept="application/json"></label>
+<div id="id"></div><div id="txt"></div>
+<div class="card"><b>Path through the mind</b><div id="regions"></div></div>
+<div class="card"><b>Terrain</b> <span id="terr"></span></div>
+<div class="card"><b>Why it changed</b> <span id="why"></span><br><b>Conscience check</b> <span id="agr"></span></div>
+<input id="sl" type="range" min="0" max="100" step="0.1" value="0">
+<div><button id="pp">Play</button> <span id="clk">0.0s</span></div>
+<div class="card"><b>Accountability</b><div id="acct"></div></div>
+<script>
+const NAMES={S0:"external",S1:"body",S2:"memory",S3:"spontaneous",S4:"deliberate",S5:"evaluation",S6:"expression"};
+let S={"principles": ["be kind", "keep promises"], "events": [{"t": 0.0, "id": "T-000001-S0-A-r001-87ac", "rev": 1, "text": "smell of coffee", "reason": "tick", "actor": "S0", "trigger": "coffee smell", "since_prev": 0.0, "terrain": {"place": "walking, kitchen doorway"}, "agreement": null}, {"t": 2.5, "id": "T-000001-S2-A-r002-8d73", "rev": 2, "text": "grandma's kitchen", "reason": "trigger", "actor": "S2", "trigger": "coffee smell", "since_prev": 2.5, "terrain": {"place": "walking, kitchen doorway"}, "agreement": null}, {"t": 5.0, "id": "T-000001-S5-A-r003-381f", "rev": 3, "text": "I should call her", "reason": "edit", "actor": "S5", "trigger": "coffee smell", "since_prev": 2.5, "terrain": {"place": "standing, kitchen"}, "agreement": {"principle": "be kind", "score": 1}}, {"t": 8.0, "id": "T-000001-S5-A-r004-a1a1", "rev": 4, "text": "...but I'm too busy", "reason": "edit", "actor": "S5", "trigger": "coffee smell", "since_prev": 3.0, "terrain": {"place": "standing, kitchen"}, "agreement": {"principle": "keep promises", "score": -1}}, {"t": 11.0, "id": "T-000001-S4-A-r005-1a90", "rev": 5, "text": "plan the call for Sunday", "reason": "edit", "actor": "S4", "trigger": "coffee smell", "since_prev": 3.0, "terrain": {"place": "sitting, desk"}, "agreement": {"principle": "keep promises", "score": 1}}, {"t": 14.0, "id": "T-000001-S6-A-r006-a0ef", "rev": 6, "text": "wrote it on the calendar", "reason": "status", "actor": "S6", "trigger": "coffee smell", "since_prev": 3.0, "terrain": {"place": "sitting, desk"}, "agreement": null}]}, playing=false, clock=0, last=0;
+const $=i=>document.getElementById(i), v=$("v");
+function setup(){
+  const end=S.events.length?S.events[S.events.length-1].t+3:10;
+  $("sl").max=end; $("regions").innerHTML=Object.entries(NAMES).map(([k,n])=>`<span class="r" id="r${k}">${k} ${n}</span>`).join("");
+  seek(0); acct();
+}
+function cur(t){let e=null;for(const x of S.events){if(x.t<=t)e=x;else break}return e}
+function seek(t){
+  clock=+t;$("sl").value=clock;$("clk").textContent=clock.toFixed(1)+"s";
+  const e=cur(clock);
+  document.querySelectorAll(".r").forEach(r=>r.className="r");
+  S.events.filter(x=>x.t<=clock).forEach(x=>{const r=$("r"+x.actor);if(r)r.classList.add("seen")});
+  if(!e){$("id").textContent="(no thought yet)";$("txt").textContent="";$("terr").textContent="";$("why").textContent="";$("agr").textContent="";return}
+  const r=$("r"+e.actor);if(r)r.classList.add("on");
+  $("id").textContent=e.id;$("txt").textContent=e.text;
+  $("terr").textContent=Object.values(e.terrain||{}).join(" · ")||"(none logged)";
+  $("why").textContent=`${e.reason} by ${e.actor} ${NAMES[e.actor]||""}, after ${e.since_prev}s, trigger: ${e.trigger||"-"}`;
+  const a=e.agreement;$("agr").innerHTML=a?`<span class="${a.score<0?"bad":a.score>0?"good":""}">${a.score>0?"agrees with":a.score<0?"conflicts with":"neutral on"} "${a.principle}"</span>`:"not checked";
+}
+function acct(){
+  const by={},bad=[];S.events.forEach(e=>{by[e.actor]=(by[e.actor]||0)+e.since_prev;if(e.agreement&&e.agreement.score<0)bad.push(e)});
+  $("acct").innerHTML=`<table><tr><th>Region</th><th>Seconds</th></tr>${Object.entries(by).map(([k,s])=>`<tr><td>${k} ${NAMES[k]||""}</td><td>${s.toFixed(1)}</td></tr>`).join("")}</table>`+
+   `<p>Revisions: ${S.events.length}. Conflicts: ${bad.length?bad.map(e=>`<span class="bad">${e.t}s ${e.agreement.principle}</span>`).join(", "):"none"}</p>`+
+   (S.principles&&S.principles.length?`<p>Principles: ${S.principles.join(", ")}</p>`:"");
+}
+$("sl").addEventListener("input",e=>{seek(e.target.value);if(!v.hidden)v.currentTime=+e.target.value});
+$("pp").onclick=()=>{playing=!playing;$("pp").textContent=playing?"Pause":"Play";last=performance.now();if(!v.hidden){playing?v.play():v.pause()}};
+function loop(now){
+  if(playing){
+    if(!v.hidden){clock=v.currentTime}else{clock+=(now-last)/1000}
+    last=now;if(clock>+$("sl").max){playing=false;$("pp").textContent="Play"}seek(clock);
+  }
+  requestAnimationFrame(loop);
+}
+$("vf").onchange=e=>{const f=e.target.files[0];if(!f)return;v.src=URL.createObjectURL(f);v.hidden=false};
+$("jf").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{S=JSON.parse(t);setup()})};
+setup();requestAnimationFrame(loop);
+</script></body></html>

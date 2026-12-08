@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Particle Brain</title>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;background:#05070d;color:#dfe8ff;font-family:system-ui,sans-serif}
+body{padding:10px;max-width:760px;margin:auto}
+canvas{width:100%;aspect-ratio:900/560;display:block;border-radius:12px;background:#05070d;touch-action:manipulation}
+.row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
+input[type=text],input[type=number],select{flex:1;min-width:90px;padding:9px;border-radius:8px;border:1px solid #2a3a5a;background:#0c1220;color:#dfe8ff;font-size:16px}
+button{padding:9px 12px;border-radius:8px;border:1px solid #2a3a5a;background:#14213a;color:#dfe8ff;font-size:15px}
+label{font-size:13px;color:#9db0d6;display:flex;align-items:center;gap:6px}
+#st{font-size:13px;color:#9db0d6;margin:4px 0}.warn{color:#ff9d7a}
+#log{font:11px ui-monospace,monospace;color:#8fa4cc;max-height:150px;overflow:auto;background:#0a0f1b;border-radius:8px;padding:6px}
+small{color:#7f93bb}
+</style></head><body>
+<canvas id="c" width="900" height="560"></canvas>
+<div id="st"></div>
+<div class="row"><input type="text" id="tx" placeholder="A thought to release..."><select id="rg"></select><button id="bt">Release thought</button></div>
+<div class="row"><input type="text" id="ml" placeholder="Measurement (light, sound...)"><input type="number" id="mv" placeholder="value" step="any"><button id="bm">Log measurement</button></div>
+<div class="row"><label style="flex:1">ID revision interval <input type="range" id="th" min="100" max="3000" value="600" style="flex:1"> <span id="thv">600</span> ms</label></div>
+<div class="row"><label><input type="checkbox" id="au" checked> simulated measurements</label><label><input type="checkbox" id="lb"> show IDs</label><button id="ex">Export log (JSON)</button></div>
+<small>Tap the brain to log a measurement at that spot. Simulated measurements are marked "sim:". This is a model built from what you log, not a real brain.</small>
+<div id="log"></div>
+<script>
+const $=i=>document.getElementById(i),cv=$("c"),g=cv.getContext("2d"),W=900,H=560;
+const REG={S0:{n:"external",x:290,y:250},S1:{n:"body",x:400,y:385},S2:{n:"memory",x:420,y:285},S3:{n:"spontaneous",x:400,y:150},S4:{n:"deliberate",x:520,y:175},S5:{n:"evaluation",x:545,y:250},S6:{n:"expression",x:565,y:325}};
+$("rg").innerHTML=Object.entries(REG).map(([k,r])=>`<option value="${k}" ${k==="S3"?"selected":""}>${k} ${r.n}</option>`).join("");
+// ---- seeded random, neurons, edges ----
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const R=rng(7),nodes=[],edges=[],adj=[];
+for(const k in REG)for(let i=0;i<34;i++){const a=R()*6.283,r=Math.sqrt(R())*50;nodes.push({k,x:REG[k].x+Math.cos(a)*r,y:REG[k].y+Math.sin(a)*r})}
+nodes.forEach((a,i)=>{adj[i]=adj[i]||[];const near=nodes.map((b,j)=>[j,Math.hypot(a.x-b.x,a.y-b.y)]).filter(p=>p[0]!==i&&p[1]<42).sort((p,q)=>p[1]-q[1]).slice(0,3);
+ near.forEach(([j])=>{edges.push([i,j]);const e=edges.length-1;adj[i].push(e);(adj[j]=adj[j]||[]).push(e)})});
+// ---- generative particle IDs ----
+function h4(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16).padStart(8,"0").slice(0,4)}
+const seq={E:0,T:0,P:0};
+function pid(kind,payload){const n=++seq[kind];return `${kind}-${String(n).padStart(6,"0")}-${h4(payload+"|"+n+"|"+Date.now())}`}
+// ---- state ----
+const act={};for(const k in REG)act[k]=0;
+let pulses=[],envs=[],clouds=[],LOG=[],recent=[],clock=0,lastAuto=0,thr=600;
+const t0=performance.now();
+function logEntry(o){o.t=+((performance.now()-t0)/1000).toFixed(2);LOG.push(o);
+ const d=document.createElement("div");d.textContent=`${o.t}s ${o.id} ${o.kind} ${o.label}${o.value!==undefined?" = "+o.value:""} -> ${o.region}`;$("log").prepend(d)}
+function spawnPulse(k,n=5){for(let i=0;i<n&&pulses.length<350;i++){const idx=[];nodes.forEach((x,j)=>{if(x.k===k)idx.push(j)});const a=idx[Math.floor(Math.random()*idx.length)];if(!adj[a].length)continue;
+ pulses.push({a,e:adj[a][Math.floor(Math.random()*adj[a].length)],t:0,sp:.8+Math.random()*1.2,life:5})}}
+function addEnv(label,value,region,x,y,sim){
+  const reg=REG[region],ang=Math.random()*6.283;
+  const sx=x??(Math.random()<.5?20:W-20),sy=y??Math.random()*H;
+  const id=pid("E",label+value);
+  envs.push({id,x:sx,y:sy,ox:sx,oy:sy,region,label,value,sim,wob:Math.random()*9});
+  logEntry({id,kind:"environment",label:(sim?"sim:":"")+label,value,region});
+}
+function addThought(text,region){
+  const key=text.trim().toLowerCase(),reg=REG[region];
+  const prev=clouds.concat(recent).filter(c=>c.key===key);
+  const rec=prev.length+1,seqN=++seq.T,base=`T-${String(seqN).padStart(6,"0")}-${region}-A`;
+  const dx=reg.x-400,dy=reg.y-240,d=Math.hypot(dx,dy)||1;
+  const c={key,text:text.trim(),region,base,rev:1,x:reg.x,y:reg.y,hx:dx/d*(d>20?1:0)+(d>20?0:Math.cos(Math.random()*6.283)),hy:dy/d*(d>20?1:0)+(d>20?0:Math.sin(Math.random()*6.283)),
+   born:clock,life:28,rec,lastRev:clock,puffs:Array.from({length:9},()=>({ox:(Math.random()-.5)*34,oy:(Math.random()-.5)*34,r:16+Math.random()*20,sp:.5+Math.random(),ph:Math.random()*6.283}))};
+  c.id=`${base}-r001-${h4(c.text+1)}`;
+  clouds.push(c);recent.push({key});if(recent.length>200)recent.shift();
+  logEntry({id:c.id,kind:"thought",label:c.text+(rec>1?` (return #${rec})`:""),region});
+  act[region]+=1.2;spawnPulse(region,8);
+  const loop=clouds.filter(x=>x.key===key&&clock-x.born<20).length>=4;
+  if(loop){thr=Math.min(3000,thr*2);$("th").value=thr;$("thv").textContent=thr}
+}
+// ---- drawing ----
+function headPath(){const p=new Path2D("M260 470C270 400 220 340 218 255C215 130 320 55 425 60C545 66 615 150 612 240C612 262 625 282 648 318C655 330 640 334 632 336C636 346 636 354 628 360C634 372 628 384 612 392C600 440 560 460 540 480L540 520L260 520Z");return p}
+const HEAD=headPath();
+function frame(now){
+  const dt=Math.min(.05,(now/1000-(frame.l||now/1000)));frame.l=now/1000;clock+=dt;
+  for(const k in act)act[k]*=Math.pow(.5,dt/3);
+  // auto measurements
+  if($("au").checked&&clock-lastAuto>3*(thr/600)){lastAuto=clock;
+    const m=[["light","S0"],["sound","S0"],["temperature","S1"],["motion","S1"]][Math.floor(Math.random()*4)];
+    addEnv(m[0],+(Math.random()).toFixed(2),m[1],undefined,undefined,true)}
+  // env particles move to region
+  envs=envs.filter(e=>{const r=REG[e.region],dx=r.x-e.x,dy=r.y-e.y,d=Math.hypot(dx,dy);
+    if(d<12){act[e.region]+=1;spawnPulse(e.region,6);if(!e.sim||Math.random()<.5)addThought(`sensed ${e.label} ${e.value}`,e.region);return false}
+    const sp=90*dt;e.x+=dx/d*sp+Math.sin(clock*3+e.wob)*.6;e.y+=dy/d*sp+Math.cos(clock*3+e.wob)*.6;return true});
+  // pulses along edges
+  pulses=pulses.filter(p=>{p.t+=dt*p.sp*2;p.life-=dt;if(p.t>=1){const [a,b]=edges[p.e];const from=nodes[a]===nodes[p.a]?b:a;const nxt=adj[from];
+    if(!nxt.length||Math.random()<.25)return false;p.a=from;p.e=nxt[Math.floor(Math.random()*nxt.length)];p.t=0}return p.life>0});
+  // clouds drift, ID revises on the throttle
+  clouds=clouds.filter(c=>{const age=clock-c.born;c.x+=c.hx*9*dt;c.y+=c.hy*9*dt-3*dt;
+    if(clock-c.lastRev>=thr/1000){c.lastRev=clock;c.rev++;c.id=`${c.base}-r${String(c.rev).padStart(3,"0")}-${h4(c.text+c.rev)}`}
+    return age<c.life});
+  // ---- render ----
+  g.globalCompositeOperation="source-over";g.fillStyle="#05070d";g.fillRect(0,0,W,H);
+  const bg=g.createRadialGradient(410,260,40,410,260,420);bg.addColorStop(0,"rgba(20,40,80,.45)");bg.addColorStop(1,"rgba(5,7,13,0)");g.fillStyle=bg;g.fillRect(0,0,W,H);
+  g.save();g.shadowColor="rgba(80,170,255,.8)";g.shadowBlur=18;g.strokeStyle="rgba(90,170,255,.55)";g.lineWidth=2;g.fillStyle="rgba(40,90,160,.07)";g.fill(HEAD);g.stroke(HEAD);g.restore();
+  g.lineWidth=1;g.strokeStyle="rgba(90,150,255,.16)";g.beginPath();edges.forEach(([a,b])=>{g.moveTo(nodes[a].x,nodes[a].y);g.lineTo(nodes[b].x,nodes[b].y)});g.stroke();
+  g.globalCompositeOperation="lighter";
+  nodes.forEach(n=>{const a=Math.min(1,act[n.k]);g.fillStyle=`rgba(${110+a*145},${170-a*30},${255-a*190},${.45+a*.5})`;g.beginPath();g.arc(n.x,n.y,1.8+a*1.8,0,7);g.fill()});
+  pulses.forEach(p=>{const[a,b]=edges[p.e],na=nodes[p.a],nb=nodes[a]===na?nodes[b]:nodes[a];const x=na.x+(nb.x-na.x)*p.t,y=na.y+(nb.y-na.y)*p.t;
+    const gr=g.createRadialGradient(x,y,0,x,y,9);gr.addColorStop(0,"rgba(255,170,90,.95)");gr.addColorStop(1,"rgba(255,140,60,0)");g.fillStyle=gr;g.beginPath();g.arc(x,y,9,0,7);g.fill()});
+  envs.forEach(e=>{g.strokeStyle="rgba(80,230,210,.25)";g.beginPath();g.moveTo(e.ox,e.oy);g.lineTo(e.x,e.y);g.stroke();
+    const gr=g.createRadialGradient(e.x,e.y,0,e.x,e.y,10);gr.addColorStop(0,"rgba(110,255,230,1)");gr.addColorStop(1,"rgba(60,220,200,0)");g.fillStyle=gr;g.beginPath();g.arc(e.x,e.y,10,0,7);g.fill()});
+  clouds.forEach(c=>{const age=clock-c.born,fade=Math.min(1,age/1.5)*Math.max(0,1-age/c.life),boost=Math.min(1.6,1+(c.rec-1)*.18);
+    c.puffs.forEach(p=>{const x=c.x+p.ox+Math.sin(clock*p.sp+p.ph)*7,y=c.y+p.oy+Math.cos(clock*p.sp*.8+p.ph)*7,r=p.r*boost*(1+age*.02);
+      const gr=g.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,`rgba(255,${185-c.rec*14},${110-c.rec*12},${.22*fade*boost})`);gr.addColorStop(1,"rgba(255,140,80,0)");g.fillStyle=gr;g.beginPath();g.arc(x,y,r,0,7);g.fill()})});
+  g.globalCompositeOperation="source-over";g.font="12px ui-monospace,monospace";g.textAlign="center";
+  if($("lb").checked){for(const k in REG){g.fillStyle="rgba(160,190,240,.6)";g.fillText(k+" "+REG[k].n,REG[k].x,REG[k].y+66)}
+    envs.forEach(e=>{g.fillStyle="rgba(120,255,230,.8)";g.fillText(e.id,e.x,e.y-14)});
+    clouds.forEach(c=>{g.fillStyle="rgba(255,200,150,.85)";g.fillText(c.id,c.x,c.y+44);g.fillStyle="rgba(255,230,200,.7)";g.fillText(c.text.slice(0,26),c.x,c.y+58)})}
+  const loops=clouds.filter(c=>c.rec>=4).length;
+  $("st").innerHTML=`clouds ${clouds.length} · environment particles ${envs.length} · logged ${LOG.length}`+(loops?` · <span class="warn">looping thought detected: ID revisions slowed to ${thr} ms</span>`:"");
+  requestAnimationFrame(frame)
+}
+// ---- controls ----
+$("bt").onclick=()=>{const t=$("tx").value.trim();if(!t)return;addThought(t,$("rg").value);$("tx").value=""};
+$("bm").onclick=()=>{const l=$("ml").value.trim()||"measurement",v=$("mv").value===""?0:+$("mv").value;addEnv(l,v,"S0");$("ml").value="";$("mv").value=""};
+$("th").oninput=e=>{thr=+e.target.value;$("thv").textContent=thr};
+cv.addEventListener("pointerdown",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+  addEnv("tap",`${(x/W).toFixed(2)},${(y/H).toFixed(2)}`,"S0",x,y)});
+$("ex").onclick=()=>{const b=new Blob([JSON.stringify(LOG,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="particle-log.json";a.click()};
+requestAnimationFrame(frame);
+</script></body></html>
